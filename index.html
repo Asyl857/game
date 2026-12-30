@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Мастерская электроники</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#12372f;color:#f2efe2;font:15px system-ui,sans-serif;padding:10px;max-width:480px;margin:auto}
+h1{font-size:19px;margin:0}
+header{display:flex;justify-content:space-between;align-items:center}
+.box{background:#0b2721;border:1px solid #c9973f;border-radius:6px;padding:8px 10px;margin:8px 0;min-height:58px}
+svg{width:100%;background:#1b5445;border-radius:10px;touch-action:manipulation;display:block}
+#tools{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+button{background:#0b2721;color:inherit;border:1px solid #4d7a6c;border-radius:6px;padding:9px 2px;font:inherit}
+button.on{background:#c9973f;color:#12372f;font-weight:700}
+button:disabled{opacity:.5}
+#msg{min-height:22px;margin:6px 0;color:#ffd97a}
+</style>
+</head>
+<body>
+<header><h1>Мастерская электроники</h1><b id="coins"></b></header>
+<div class="box" id="task"></div>
+<svg id="board" viewBox="0 0 360 440"></svg>
+<div id="msg"></div>
+<div id="tools"></div>
+<p><button id="clear">Очистить плату</button> <button id="reset">Начать заново</button></p>
+<script>
+const P={wire:['Провод',.01,0],battery:['Батарея 9В',1,0],switch:['Выключатель',.01,0],resistor:['Резистор 330Ом',330,0],led:['Светодиод',10,0],erase:['Ластик',0,0],lamp:['Лампа',100,20],motor:['Мотор',40,40],buzzer:['Зуммер',200,40]};
+const MIN={led:.005,lamp:.05,motor:.1,buzzer:.02};
+const ORD=[['Фонарик: светодиод с резистором горит и гаснет выключателем.','led',1],['Настольная лампа с выключателем.','lamp',1],['Вентилятор: мотор с выключателем.','motor',1],['Дверной звонок: зуммер с выключателем.','buzzer',1],['Гирлянда: два горящих светодиода и выключатель.','led',2]];
+const TUT=[
+['Выбери «Батарея» и нажми на пунктир слева: это источник тока. Плюс сверху.','battery'],
+['Выбери «Выключатель» и поставь на верхний пунктир.','switch'],
+['Поставь «Резистор» на любой участок будущего кольца. Он защищает светодиод.','resistor'],
+['Поставь «Светодиод» на правую сторону (стрелка вниз). Ток идёт только по стрелке.','led'],
+['Соедини всё «Проводом» в одно кольцо: от плюса вправо, вниз и обратно к минусу. Затем выбери «Выключатель» и нажми на него.','lit']];
+let S;
+const fresh=()=>({coins:30,order:0,step:0,own:[],parts:{}});
+try{S=JSON.parse(localStorage.getItem('elec'))}catch(e){}
+S=S||fresh();
+let tool='battery',res={},note='';
+const edges=[];
+for(let y=0;y<5;y++)for(let x=0;x<4;x++){
+ if(x<3)edges.push([y*4+x,y*4+x+1]);
+ if(y<4)edges.push([y*4+x,y*4+x+4]);
+}
+const pos=n=>[45+(n%4)*90,40+Math.floor(n/4)*90];
+
+function solve(parts,closed){
+ const list=Object.entries(parts).map(([k,p])=>{let [a,b]=edges[k];if(p.flip)[a,b]=[b,a];return{k,a,b,p,on:false,i:0}});
+ let v;
+ for(let it=0;it<30;it++){
+  const G=[...Array(20)].map((_,i)=>{const r=Array(21).fill(0);r[i]=1e-9;return r});
+  for(const e of list){
+   const{a,b,p}=e;
+   if(p.burnt||(p.t=='switch'&&!(closed??p.closed))||(p.t=='led'&&!e.on))continue;
+   const g=1/P[p.t][1];
+   G[a][a]+=g;G[b][b]+=g;G[a][b]-=g;G[b][a]-=g;
+   const src=p.t=='battery'?9*g:p.t=='led'?2*g:0;
+   G[a][20]+=src;G[b][20]-=src;
+  }
+  for(let c=0;c<20;c++)for(let r=0;r<20;r++)if(r!=c&&G[r][c]){const f=G[r][c]/G[c][c];for(let j=c;j<21;j++)G[r][j]-=f*G[c][j]}
+  v=G.map((r,i)=>r[20]/r[i]);
+  let changed=false;
+  for(const e of list)if(e.p.t=='led'){const on=v[e.a]-v[e.b]>2;if(on!=e.on){e.on=on;changed=true;break}}
+  if(!changed)break;
+ }
+ const out={};
+ for(const e of list){
+  const d=v[e.a]-v[e.b],t=e.p.t;
+  let i=0;
+  if(!e.p.burnt){
+   if(t=='battery')i=9-d;
+   else if(t=='led')i=e.on?(d-2)/10:0;
+   else if(t!='switch'||(closed??e.p.closed))i=d/P[t][1];
+  }
+  out[e.k]=Math.abs(i);
+ }
+ return out;
+}
+
+function run(){
+ res=solve(S.parts);
+ for(const[k,p]of Object.entries(S.parts)){
+  if(p.t=='battery'&&res[k]>1){note='💨 Короткое замыкание! Батарея дымится. Убери прямой путь от плюса к минусу.';for(const q of Object.values(S.parts))if(q.t=='switch')q.closed=false;res=solve(S.parts);return}
+  if(p.t=='led'&&res[k]>.03){p.burnt=true;S.coins=Math.max(0,S.coins-5);note='💥 Светодиод сгорел: нужен резистор. −5 монет. Сотри его и поставь новый.';res=solve(S.parts)}
+ }
+}
+const count=(r,t)=>Object.entries(S.parts).filter(([k,p])=>p.t==t&&!p.burnt&&r[k]>MIN[t]).length;
+function done(){
+ const[,t,n]=ORD[S.order];
+ return count(solve(S.parts,true),t)>=n&&count(solve(S.parts,false),t)==0&&count(res,t)>=n;
+}
+
+function draw(){
+ while(S.step<5){
+  const need=TUT[S.step][1];
+  const ok=need=='lit'?count(res,'led')&&count(solve(S.parts,false),'led')==0:Object.values(S.parts).some(p=>p.t==need);
+  if(!ok)break;
+  S.step++;
+  if(S.step==5)note='🎉 Обучение пройдено! Теперь сдай заказ.';
+ }
+ const o=ORD[S.order];
+ task.innerHTML=S.step<5?`<b>Обучение ${S.step+1} из 5.</b> ${TUT[S.step][0]}`:o?`<b>Заказ ${S.order+1} из 5 (+40 монет).</b> ${o[0]} <button id="give">Сдать заказ</button>`:'<b>Все заказы выполнены!</b> Собирай любые свои схемы.';
+ coins.textContent='🪙 '+S.coins;
+ let h='';
+ edges.forEach(([a,b],k)=>{
+  const[x,y]=pos(a),[x2,y2]=pos(b),p=S.parts[k],ang=x==x2?90:0;
+  h+=`<g data-k="${k}" transform="translate(${(x+x2)/2} ${(y+y2)/2}) rotate(${ang})"><rect x="-37" y="-22" width="74" height="44" fill="transparent"/>`;
+  if(!p)h+='<path d="M-45 0H45" stroke="#6d998b" stroke-dasharray="3 7" stroke-width="2"/>';
+  else{
+   const t=p.t,live=res[k]>(MIN[t]||.001),f=p.flip?-1:1;
+   h+=`<path d="M-45 0H45" stroke="${res[k]>.001?'#ffd24a':'#c98b5a'}" stroke-width="5"/>`;
+   if(t=='switch')h+=`<rect x="-20" y="-12" width="40" height="24" fill="#1b5445"/><circle cx="-18" r="5" fill="#eee"/><circle cx="18" r="5" fill="#eee"/><path d="M-18 0L${p.closed?'18 0':'12 -18'}" stroke="#eee" stroke-width="5"/>`;
+   else if(t=='resistor')h+='<rect x="-24" y="-10" width="48" height="20" rx="6" fill="#e3c48e"/><path d="M-12-10v20M0-10v20M12-10v20" stroke="#c4581d" stroke-width="5"/>';
+   else if(t=='battery')h+=`<g transform="scale(${f} 1)"><rect x="-28" y="-15" width="56" height="30" rx="4" fill="#222"/><rect x="-28" y="-15" width="24" height="30" fill="#d9534a"/></g><text x="${-16*f}" y="6" text-anchor="middle" fill="#fff" font-size="18">+</text>`;
+   else if(t=='led')h+=`${live?'<circle r="26" fill="#ff5347" opacity=".4"/>':''}<g transform="scale(${f} 1)"><path d="M-11-14L13 0L-11 14Z" fill="${p.burnt?'#333':live?'#ff6a5c':'#8d3b36'}"/><path d="M13-14v28" stroke="#fff" stroke-width="4"/></g>`;
+   else if(t!='wire')h+=`<circle r="19" fill="${t=='lamp'&&live?'#fff3a0':'#32463f'}" stroke="#fff"/><text y="7" text-anchor="middle" font-size="19" transform="rotate(${-ang})">${t=='lamp'?'💡':t=='motor'?'🌀':live?'🔔':'🔕'}</text>`;
+  }
+  h+='</g>';
+ });
+ for(let n=0;n<20;n++){const[x,y]=pos(n);h+=`<circle cx="${x}" cy="${y}" r="6" fill="#c9973f"/>`}
+ board.innerHTML=h;
+ tools.innerHTML=Object.entries(P).map(([t,[name,,price]])=>`<button data-t="${t}" class="${t==tool?'on':''}">${name}${price&&!S.own.includes(t)?` 🔒${price}`:''}</button>`).join('');
+ msg.textContent=note;
+ try{localStorage.setItem('elec',JSON.stringify(S))}catch(e){}
+}
+function update(){run();draw()}
+
+board.onclick=e=>{
+ const g=e.target.closest('[data-k]');if(!g)return;
+ const k=g.dataset.k,p=S.parts[k];note='';
+ if(tool=='erase')delete S.parts[k];
+ else if(p&&p.t=='switch'&&(tool=='switch'))p.closed=!p.closed;
+ else if(p&&p.t==tool&&!p.burnt)p.flip=!p.flip;
+ else S.parts[k]={t:tool};
+ window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light');
+ update();
+};
+tools.onclick=e=>{
+ const t=e.target.dataset.t;if(!t)return;
+ const price=P[t][2];note='';
+ if(price&&!S.own.includes(t)){
+  if(S.coins<price){note='Не хватает монет. Сдай заказ.';return draw()}
+  S.coins-=price;S.own.push(t);
+ }
+ tool=t;draw();
+};
+task.onclick=e=>{
+ if(e.target.id!='give')return;
+ if(done()){S.coins+=40;S.order++;S.parts={};note='✅ Заказ принят! +40 монет.'}
+ else note='Пока не работает. Нужное устройство должно включаться и выключаться выключателем.';
+ update();
+};
+clear.onclick=()=>{S.parts={};note='';update()};
+reset.onclick=()=>{S=fresh();tool='battery';note='';update()};
+window.Telegram?.WebApp?.ready();window.Telegram?.WebApp?.expand();
+update();
+</script>
+</body>
+</html>
